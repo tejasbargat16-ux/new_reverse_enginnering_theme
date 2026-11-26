@@ -21,6 +21,7 @@ jobs:
   build:
     name: Build Theme & Web Assets
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,25 +30,42 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
+          # Cache disabled: no requirements.txt in repo to key on.
+          # If you add one, restore: cache: "pip"
 
       - name: Install dependencies
         run: |
-          pip install pillow
+          python -m pip install --upgrade pip
+          pip install "pillow>=10,<12"
 
-      - name: Build Assets, MTZ, and Showcase
+      - name: Generate theme folders
+        run: python generate_nord_folders.py
+
+      - name: Build MTZ
+        run: python build_mtz.py
+
+      - name: Generate showcase
+        run: python generate_showcase.py
+
+      - name: Verify build outputs
         run: |
-          python generate_nord_folders.py
-          python build_mtz.py
-          python generate_showcase.py
+          test -f index.html || { echo "::error::index.html was not generated"; exit 1; }
+          test -f Dark_HOS3_Nord_Edition.mtz || { echo "::error::MTZ file was not generated"; exit 1; }
+          ls -la
 
       - name: Assemble Deployment Artifacts
         run: |
           mkdir -p dist
           cp index.html dist/
           cp Dark_HOS3_Nord_Edition.mtz dist/
-          # Ensure fallback 404 page points to index
+          # Copy any asset folders the showcase references (only if they exist)
+          for d in assets images previews screenshots; do
+            [ -d "$d" ] && cp -r "$d" dist/ || true
+          done
+          # Fallback 404 page points to index
           cp index.html dist/404.html
+          # Disable Jekyll processing
+          touch dist/.nojekyll
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
@@ -63,6 +81,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: build
     steps:
       - name: Deploy to GitHub Pages
